@@ -15,7 +15,7 @@ body{background:radial-gradient(ellipse at 50% 0,#22093f,var(--bg) 70%) fixed va
 .box{flex:1;background:var(--card);border:2px solid var(--p);border-radius:12px;padding:8px 12px;box-shadow:0 0 14px rgba(120,64,185,.5)}
 .box small{display:block;font-size:.6rem;color:#b99be6;letter-spacing:.08em}
 .box b{font-size:1.3rem;color:var(--g);text-shadow:0 0 10px var(--g)}
-#win.pop b{animation:pop .5s}
+#win.pop b,#spinsN.pop{animation:pop .5s}
 @keyframes pop{50%{transform:scale(1.25);color:var(--gold)}}
 .wrap{position:relative;width:min(100%,calc((100dvh - 260px)*.686));min-width:300px;margin:0 auto;border:5px solid var(--p);border-radius:16px;overflow:hidden;box-shadow:0 0 30px 6px rgba(120,64,185,.6),inset 0 0 20px rgba(8,255,0,.2)}
 canvas{display:block;width:100%;height:auto;background:#0a0015}
@@ -39,7 +39,8 @@ button.on{background:var(--g);color:#05000a;border-color:var(--g);box-shadow:0 0
 
 .hud .box{min-width:0}
 .hud .box.sm{flex:.8}
-#dots{display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;min-height:10px}
+#dots{display:grid;grid-template-columns:repeat(5,9px);gap:4px;margin-top:4px;min-height:10px}
+#fx{position:fixed;inset:0;width:100vw;height:100vh;background:none;pointer-events:none;z-index:5}
 #dots i{width:9px;height:9px;border-radius:50%;background:var(--g);box-shadow:0 0 8px var(--g)}
 #dots i.used{background:#2a1245;box-shadow:none}
 #goal{position:relative;height:24px;background:var(--card);border:2px solid var(--p);border-radius:12px;overflow:hidden;box-shadow:0 0 14px rgba(120,64,185,.5)}
@@ -123,6 +124,7 @@ button.alt{background:linear-gradient(180deg,#ff5aa5,var(--hot));border-color:#f
   </div>
   <div id="dbg" hidden></div>
 </div>
+<canvas id="fx" aria-hidden="true"></canvas>
 <div id="modal" role="dialog" aria-modal="true"><div id="mBody"></div></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
 <script>
@@ -145,7 +147,7 @@ const LINES=[
 const CFG={
   BALLS:15,            // balls per entry
   EXTRA_BALLS:5,       // balls per "continue" purchase (keeps your score)
-  COST_ENTRY:2,COST_CONTINUE:1,  // in chocolates, display only
+  COST_ENTRY:3,COST_CONTINUE:2,  // tokens paid, shown as 🍫 and reported per run
   BALL_VALUE:2500,     // points a ball is worth at 1x
   TIER1:50000,         // 1x SPIN
   GRAND:100000,        // 3x SPIN
@@ -216,15 +218,22 @@ const MULT=[15,5,4,1.5,.6,.3,.6,1.5,4,5,15];
 const $=id=>document.getElementById(id);
 const cv=$('c'),ctx=cv.getContext('2d'),dpr=Math.min(2,window.devicePixelRatio||1);
 cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
+// effects that must escape the board (popups, coins) draw on a full-viewport overlay instead
+const fx=$('fx'),fxctx=fx.getContext('2d');
+const sizeFx=()=>{fx.width=innerWidth*dpr;fx.height=innerHeight*dpr;fxctx.setTransform(dpr,0,0,dpr,0,0)};
+addEventListener('resize',sizeFx);sizeFx();
 
 // ---------- state ----------
 let score=0,shown=0,ballsLeft=0,ballsTotal=0,banked=0,phase='start',tier=0; // phase: start | playing | ending | over | done
 let lastWin=0,streak=0,auto=false,muted=false,bonus=5,shake=0,autoT=0,playerName='';
 const fmt=n=>Math.round(n).toLocaleString();
-const balls=[],parts=[],floats=[],rings=[],flash=Array(SLOTS).fill(0),hist=[];
+const balls=[],parts=[],floats=[],rings=[],flashes=[],beams=[],drops=[],flash=Array(SLOTS).fill(0),hist=[];
+const ring=(x,y,c,life,r=4)=>{if(rings.length<90)rings.push({x,y,r,life,max:life,c})};
+const flashFx=(c,a,life)=>{if(flashes.length<10)flashes.push({c,a,life,max:life})};
+const beam=(x,c,w,life)=>{if(beams.length<14)beams.push({x,c,w,life,max:life})};
 const slotOf=x=>Math.max(0,Math.min(SLOTS-1,Math.floor(x/SW)));
 const tierOf=s=>s>=CFG.GRAND?2:s>=CFG.TIER1?1:0;
-const paintSpins=()=>{$('spinsN').textContent=banked};
+const paintSpins=()=>{const el=$('spinsN');el.textContent=banked;el.classList.remove('pop');void el.offsetWidth;el.classList.add('pop')};
 const LS={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 
 // ---------- the house edge ----------
@@ -320,11 +329,15 @@ function makeWorld(scoreOf=()=>score,onBoom=null){
 }
 function boomFx(peg,ball){
   burst(peg.position.x,peg.position.y,26,['#08ff00','#00e5ff','#ff2e88','#fff'],6,.35,.7);
-  burst(peg.position.x,peg.position.y,14,['#00e5ff','#fff'],13,.12,.45);
-  rings.push({x:peg.position.x,y:peg.position.y,r:4,life:.55,max:.55,c:'#00e5ff'});
-  rings.push({x:peg.position.x,y:peg.position.y,r:2,life:.4,max:.4,c:'#ff2e88'});
+  burst(peg.position.x,peg.position.y,18,['#00e5ff','#fff'],13,.12,.45);
+  burst(peg.position.x,peg.position.y,10,['#ffd400','#ff7a18'],17,.05,.3);
+  ring(peg.position.x,peg.position.y,'#00e5ff',.55,4);
+  ring(peg.position.x,peg.position.y,'#ff2e88',.42,2);
+  ring(peg.position.x,peg.position.y,'#fff',.75,12);
+  ring(peg.position.x,peg.position.y,'#ff7a18',.9,26);
+  flashFx('#ff7a18',.42,.4);flashFx('#fff',.25,.14);
   shake=Math.max(shake,18);
-  beep(90,.3,'sawtooth',.09);beep(1250,.1,'square',.04);
+  beep(90,.3,'sawtooth',.09);beep(1250,.1,'square',.04);beep(320,.16,'triangle',.05,.05);
 }
 const {eng:engine,ps:pegs}=makeWorld(()=>score,boomFx),world=engine.world;
 // static glow layer so hundreds of pegs stay cheap to draw. Every peg is baked in its ordinary
@@ -334,7 +347,13 @@ const pegLayer=document.createElement('canvas');pegLayer.width=W*dpr;pegLayer.he
 function resetBombs(){for(const p of pegs){p.blown=0;p.bomb=Math.random()<CFG.BOMB_CHANCE;p.col=p.bomb?BOMB:p.baseCol}}
 Events.on(engine,'collisionStart',e=>{for(const p of e.pairs){
   const a=p.bodyA,b=p.bodyB,peg=a.label==='peg'?a:b.label==='peg'?b:null,ball=a.label==='ball'?a:b.label==='ball'?b:null;
-  if(peg&&ball){if(!peg.bomb){peg.glow=1;ball.hits=(ball.hits||0)+1;burst(peg.position.x,peg.position.y,3,[peg.col,'#fff'],2,.05);beep(260+ball.hits*38,.07,'triangle',.05)}}
+  if(peg&&ball){if(!peg.bomb){peg.glow=1;ball.hits=(ball.hits||0)+1;burst(peg.position.x,peg.position.y,3,[peg.col,'#fff'],2,.05);
+    if(Math.random()<.35)ring(peg.position.x,peg.position.y,peg.col,.22,3);
+    // droplets leave with the ball, so they spray the way it was travelling when it struck
+    if(drops.length<140)for(let q=0;q<2;q++)drops.push({x:peg.position.x,y:peg.position.y,
+      vx:ball.velocity.x*.55+(Math.random()-.5)*1.2,vy:ball.velocity.y*.55+(Math.random()-.5)*1.2,g:.12,
+      r:1.6+Math.random()*1.5,life:.55,max:.55,c:Math.random()<.35?'#fff':peg.col});
+    beep(260+ball.hits*38,.07,'triangle',.05)}}
   else if(ball&&(a.label==='line'||b.label==='line')){burst(ball.position.x,ball.position.y,4,['#ff2e88','#fff'],2.5,.05,.4);beep(520,.05,'square',.03)}
 }});
 
@@ -349,7 +368,7 @@ function burst(x,y,n,cols,sp,g,life=.6){for(let i=0;i<n;i++){const a=Math.random
   parts.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s-sp*.3,g,life,max:life,c:cols[i%cols.length],s:1.5+Math.random()*2.5})}}
 function slotColor(m){return m>=8?'#ff2e88':m>=5?'#ffd400':m>=4?'#08ff00':m>=1?'#7840b9':'#3a1f5c'}
 function bigText(h,p){const el=$('big');el.querySelector('h1').textContent=h;el.querySelector('p').textContent=p;el.classList.remove('show');void el.offsetWidth;el.classList.add('show')}
-function showBig(m,win){bigText(m>=8?'JACKPOT':m>=4?'BIG WIN':'NICE','+'+fmt(win)+' PTS')}
+function showBig(m,win){bigText(m>=15?'JACKPOT':m>=4?'BIG WIN':'NICE','+'+fmt(win)+' PTS')}
 
 // ---------- telemetry + stop prediction ----------
 // DARK PATTERN #4: the game models WHEN you are about to quit (pace slowing, loss streak). Disabled until TELEMETRY_URL is set.
@@ -438,6 +457,13 @@ function land(b){
   $('streak').textContent=streak>=2?'🔥 '+streak+' win streak':'';
   $('win').classList.remove('pop');void $('win').offsetWidth;$('win').classList.add('pop');
   const x=(i+.5)*SW;
+  // neon pop on the slot: a light column, a shock ring, and a screen flash for the big ones
+  const sc=slotColor(m);
+  beam(x,sc,10+m*3,.5);
+  ring(x,SY,sc,.45,6);
+  if(isBonus){ring(x,SY,'#ffd400',.65,15);flashFx('#ffd400',.16,.25)}
+  if(m>=4){ring(x,SY,sc,.6,10);flashFx(sc,.22,.3)}
+  if(m>=8){flashFx('#ff2e88',.4,.45);ring(x,SY,'#fff',.7,18)}
   floats.push({x,y:SY-6,t:'+'+fmt(win),c:m>=1?'#08ff00':'#a98bd6',life:1.2});
   burst(x,SY,m>=8?90:m>=4?40:m>=1?18:6,m>=8?['#ffd400','#ff2e88','#08ff00','#fff']:['#08ff00','#7840b9'],m>=8?7:4,.12,1);
   if(m>=4){shake=m>=8?14:6;showBig(m,win)}
@@ -445,7 +471,14 @@ function land(b){
   ballNo++;
   const nt=tierOf(score);
   // spins bank the moment a prize is reached and stay banked across runs until they are redeemed
-  if(nt>tier){banked+=nt===2?(tier===1?2:3):1;milestones.push(ballNo);paintSpins();tier=nt;shake=14;fanfare(30);bigText(tier===2?'GRAND PRIZE':'TIER 1 UNLOCKED',tier===2?'3× SPIN':'1× SPIN')}
+  if(nt>tier){
+    banked+=nt===2?(tier===1?2:3):1;milestones.push(ballNo);paintSpins();tier=nt;shake=14;fanfare(30);
+    bigText(tier===2?'GRAND PRIZE':'TIER 1 UNLOCKED',tier===2?'3× SPIN':'1× SPIN');
+    // prize shockwave: staggered rings plus a warm wash over the whole board
+    const cy=H*.42;
+    for(let q=0;q<4;q++)ring(W/2,cy,q%2?'#ffd400':'#08ff00',.85-q*.12,8+q*26);
+    flashFx('#ffd400',.34,.7);
+  }
   Composite.remove(world,b);balls.splice(balls.indexOf(b),1);
   let n;do{n=Math.floor(Math.random()*SLOTS)}while(n===bonus);bonus=n;
   if(ballsLeft<1&&!balls.length&&phase==='playing'){phase='ending';setTimeout(gameOver,700)}
@@ -481,9 +514,9 @@ function gameOver(){
 }
 // DARK PATTERN #6: "keep your progress" is sold as continuing rather than restarting (sunk cost),
 // pushed with a countdown. Let it run out and the same button quietly becomes the full restart.
-let offerLeft=0;
+let offerLeft=0,offerLive=false;
 function expireOffer(btn){
-  clearInterval(offerTimer);
+  clearInterval(offerTimer);offerLive=false;
   btn.classList.remove('alt','big');
   btn.textContent='RE-ENTRY: '+CFG.COST_ENTRY+' 🍫 FOR '+CFG.BALLS+' BALLS · score resets to 0';
   btn.onclick=()=>{recordScore();begin(CFG.BALLS,false)};
@@ -494,7 +527,7 @@ function startOffer(){
   if(!btn||!sub)return;
   // a grand-prize run gets the same menu, only the upsell is already spent
   if(tier>=2){expireOffer(btn);return}
-  offerLeft=15;
+  offerLeft=30;offerLive=true;
   const tick=()=>{
     if(!$('contSub')){clearInterval(offerTimer);return}
     if(offerLeft>0){$('contSub').textContent=CFG.COST_CONTINUE+' 🍫 · offer ends in '+offerLeft+'s';offerLeft--}
@@ -515,7 +548,11 @@ function openOver(){
   <button id="bCash">I'M DONE · CASH OUT</button>
   <p class="tiny">BOARD LEADER ${fmt(lead)} · YOUR RANK TODAY #${rank}${lead>score?' · '+fmt(lead-score)+' PTS BEHIND':''}</p>`);
   $('bCont').onclick=()=>{begin(CFG.EXTRA_BALLS,true)};
-  $('bCash').onclick=openCash;
+  // trying to skip the live offer doesn't leave: it just kills the offer, and you press again
+  $('bCash').onclick=()=>{
+    if(offerLive){expireOffer($('bCont'));$('bCash').textContent='CONFIRM · CASH OUT';return}
+    openCash();
+  };
   startOffer();
 }
 function openStart(){
@@ -606,17 +643,44 @@ function draw(t){
     ctx.font='800 '+(m>=10?12:11)+'px Orbitron,monospace';ctx.fillText(m+'×',(i+.5)*SW,SY+38);
     if(i===bonus){const pl=.6+.4*Math.sin(t/140);ctx.save();ctx.shadowColor='#ffd400';ctx.shadowBlur=18*pl;ctx.strokeStyle='#ffd400';ctx.lineWidth=3;rr(x,SY+6,SW-6,64,6);ctx.stroke();
       ctx.fillStyle='#ffd400';ctx.font='800 10px Orbitron,monospace';ctx.fillText('2×',(i+.5)*SW,SY-8-pl*3);ctx.restore()}}
+  // neon light columns rising out of the slot that just paid
+  ctx.globalCompositeOperation='lighter';
+  for(const bm of beams){const k=Math.max(0,bm.life/bm.max),g=ctx.createLinearGradient(0,SY-240,0,SY+60);
+    g.addColorStop(0,'rgba(0,0,0,0)');g.addColorStop(.75,bm.c);g.addColorStop(1,'#fff');
+    ctx.globalAlpha=k*.55;ctx.fillStyle=g;ctx.fillRect(bm.x-bm.w/2,SY-240,bm.w,300)}
+  ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';
   // balls
   for(const b of balls){const tr=b.trail;tr.push({x:b.position.x,y:b.position.y});if(tr.length>16)tr.shift();
     for(let k=1;k<tr.length;k++){ctx.strokeStyle=`rgba(8,255,0,${k/tr.length*.6})`;ctx.lineWidth=k/tr.length*10;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(tr[k-1].x,tr[k-1].y);ctx.lineTo(tr[k].x,tr[k].y);ctx.stroke()}
     ctx.shadowColor='#08ff00';ctx.shadowBlur=20;ctx.fillStyle='#08ff00';ctx.beginPath();ctx.arc(b.position.x,b.position.y,BR,0,6.283);ctx.fill();
     ctx.shadowBlur=0;ctx.fillStyle='#e8ffe6';ctx.beginPath();ctx.arc(b.position.x-2.5,b.position.y-2.5,2.5,0,6.283);ctx.fill()}
-  // particles + neon shock rings + floating text
+  // particles + neon shock rings + floating text, all added light so overlaps glow
+  ctx.globalCompositeOperation='lighter';
   for(const p of parts){ctx.globalAlpha=Math.max(0,p.life/p.max);ctx.fillStyle=p.c;ctx.fillRect(p.x,p.y,p.s,p.s)}
   for(const r of rings){const k=Math.max(0,r.life/r.max);ctx.globalAlpha=k;ctx.strokeStyle=r.c;ctx.shadowColor=r.c;ctx.shadowBlur=20*k;ctx.lineWidth=1+4*k;ctx.beginPath();ctx.arc(r.x,r.y,r.r,0,6.283);ctx.stroke()}
-  ctx.shadowBlur=0;ctx.globalAlpha=1;ctx.font='800 15px Orbitron,monospace';
-  for(const f of floats){ctx.globalAlpha=Math.min(1,f.life);ctx.fillStyle=f.c;ctx.shadowColor=f.c;ctx.shadowBlur=10;ctx.fillText(f.t,Math.max(40,Math.min(W-40,f.x)),f.y)}
+  ctx.globalCompositeOperation='source-over';
+  ctx.shadowBlur=0;ctx.globalAlpha=1;
+  // full-board colour flash, always last so it washes over everything
+  ctx.globalCompositeOperation='lighter';
+  for(const f of flashes){ctx.globalAlpha=Math.max(0,f.life/f.max)*f.a;ctx.fillStyle=f.c;ctx.fillRect(0,0,W,H)}
+  ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';
   ctx.restore();
+}
+// overlay pass: anything that should be free to run off the board — score popups and coins
+function drawFx(){
+  const r=cv.getBoundingClientRect(),sx=r.width/W,sy=r.height/H,X=x=>r.left+x*sx,Y=y=>r.top+y*sy;
+  fxctx.clearRect(0,0,fx.width,fx.height);
+  fxctx.globalCompositeOperation='lighter';
+  fxctx.textAlign='center';fxctx.textBaseline='middle';fxctx.font='800 15px Orbitron,monospace';
+  for(const f of floats){
+    fxctx.globalAlpha=Math.min(1,f.life);fxctx.fillStyle=f.c;fxctx.shadowColor=f.c;fxctx.shadowBlur=12;
+    fxctx.fillText(f.t,X(f.x),Y(f.y)); // no clamping: it may hang over the board edge
+  }
+  for(const d of drops){
+    fxctx.globalAlpha=Math.max(0,d.life/d.max);fxctx.fillStyle=d.c;fxctx.shadowColor=d.c;fxctx.shadowBlur=8;
+    fxctx.beginPath();fxctx.ellipse(X(d.x),Y(d.y),d.r*.7,d.r*1.6,0,0,6.283);fxctx.fill();
+  }
+  fxctx.shadowBlur=0;fxctx.globalAlpha=1;fxctx.globalCompositeOperation='source-over';
 }
 
 // ---------- loop ----------
@@ -631,7 +695,10 @@ function frame(t){
       if(b.still>1200||b.position.y<-50){b.still=0;Body.setVelocity(b,{x:(Math.random()-.5)*4,y:-2})}}}
   for(let i=parts.length-1;i>=0;i--){const p=parts[i];p.x+=p.vx;p.y+=p.vy;p.vy+=p.g;p.life-=dt/1000;if(p.life<=0)parts.splice(i,1)}
   for(let i=floats.length-1;i>=0;i--){const f=floats[i];f.y-=.6;f.life-=dt/1000;if(f.life<=0)floats.splice(i,1)}
+  for(let i=drops.length-1;i>=0;i--){const d=drops[i];d.x+=d.vx;d.y+=d.vy;d.vy+=d.g;d.life-=dt/1000;if(d.life<=0)drops.splice(i,1)}
   for(let i=rings.length-1;i>=0;i--){const r=rings[i];r.r+=dt*.42;r.life-=dt/1000;if(r.life<=0)rings.splice(i,1)}
+  for(let i=flashes.length-1;i>=0;i--){const f=flashes[i];f.life-=dt/1000;if(f.life<=0)flashes.splice(i,1)}
+  for(let i=beams.length-1;i>=0;i--){const b=beams[i];b.life-=dt/1000;if(b.life<=0)beams.splice(i,1)}
   if(auto&&phase==='playing'&&t-autoT>650){autoT=t;drop()}
   shown+=(score-shown)*.15;if(Math.abs(score-shown)<.5)shown=score;
   $('sc').textContent=fmt(shown);$('lw').textContent=fmt(lastWin);
@@ -641,7 +708,7 @@ function frame(t){
   $('goalFill').style.width=Math.min(100,Math.pow(Math.min(1,shown/next),CFG.BAR_CURVE)*100)+'%';
   $('goalTxt').textContent=tier<1?'TIER 1 · 1× SPIN · '+fmt(CFG.TIER1)+' PTS':tier<2?'TIER 1 ✓ · GRAND 3× SPIN · '+fmt(CFG.GRAND)+' PTS':'GRAND PRIZE UNLOCKED · 3× SPIN';
   const d=$('drop');d.textContent=phase==='playing'?'DROP ('+ballsLeft+')':'DROP';d.disabled=!(phase==='playing'&&ballsLeft>0);
-  draw(t);requestAnimationFrame(frame);
+  draw(t);drawFx();requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
