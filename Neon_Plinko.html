@@ -157,11 +157,11 @@ const CFG={
   WALL1_TOP:35000,     // the lean reaches full strength here, just short of the 1x prize, then releases
   WALL2_START:50000,   // second ramp across the gap between the prizes
   WALL2_TOP:86000,
-  BIAS_MAX:0.4,          // how much of the bounce turns inward: 1 sends the ball 45 degrees toward the middle
+  BIAS_MAX:0.4,        // how much of the bounce turns inward: 1 sends the ball 45 degrees toward the middle
   BAR_CURVE:.5,        // progress bar exponent: below 1 the bar runs ahead of the real score
   BOMB_CHANCE:.09,     // share of pegs that detonate on first contact
   BOOM_SPEED:11,       // speed the blast hands the ball, in px per physics step
-  LUCKY_CHANCE:0.2    // one ball in five takes no steering at all: this is what makes winning "possible"
+  LUCKY_CHANCE:0.2     // one ball in five takes no steering at all: this is what makes winning "possible"
 };
 // ELEPHANT: a peg is placed on a staggered lattice wherever a character below is not a space.
 // The art maps onto a 480px-wide area starting at ART_Y; shrink PEG_GAP for a crisper elephant (ball must stay smaller than the gaps).
